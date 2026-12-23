@@ -1,0 +1,17 @@
+# Install from the project root: pip install -r requirements.txt
+pandas
+numpy
+faker
+scikit-learn
+xgboost
+shap
+anthropic
+fastapi
+uvicorn[standard]
+pydantic
+sqlalchemy
+networkx
+streamlit
+requests
+pytest
+httpx

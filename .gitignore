@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+.env
+venv/
+.venv/
+*.egg-info/
+*.log
+.streamlit/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# SQLite database is generated at first run (init_db()) -- not committed,
+# so every reviewer starts from a clean database.
+backend/storage/*.db
