@@ -100,3 +100,90 @@ def get_model_vs_human(db):
             "workflow demonstration, not as a validated accuracy claim."
         ) if n < 30 else "Sample size is reasonable but still session-local, not a formal validation run.",
     }
+
+
+# ---------------------------------------------------------------------------
+# Dashboard aggregates (real data from the DB -- nothing fabricated)
+# ---------------------------------------------------------------------------
+HIGH_RISK_SCORE = 50.0
+
+
+def get_dashboard(db, days: int = 30):
+    """Chart-ready aggregates for the main dashboard."""
+    import datetime as dt
+    from collections import Counter, defaultdict
+
+    cutoff = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(days=days)
+
+    rows = (
+        db.query(RiskAssessment.risk_score, RiskAssessment.decision, ReturnRequest.created_at,
+                 ReturnRequest.product_category, ReturnRequest.payment_mode, ReturnRequest.order_value)
+        .join(ReturnRequest, ReturnRequest.return_id == RiskAssessment.return_id)
+        .all()
+    )
+
+    decision_distribution = Counter(r.decision for r in rows)
+
+    bins = [0] * 10
+    for r in rows:
+        bins[min(int(r.risk_score // 10), 9)] += 1
+    risk_histogram = [{"bin": f"{i * 10}-{(i + 1) * 10}", "count": bins[i]} for i in range(10)]
+
+    by_day = defaultdict(lambda: {"total": 0, "high_risk": 0})
+    for r in rows:
+        if r.created_at >= cutoff:
+            key = r.created_at.date().isoformat()
+            by_day[key]["total"] += 1
+            if r.risk_score >= HIGH_RISK_SCORE:
+                by_day[key]["high_risk"] += 1
+    volume_by_day = [{"date": d, **v} for d, v in sorted(by_day.items())]
+
+    cat = defaultdict(lambda: {"count": 0, "score_sum": 0.0, "high_risk": 0, "value": 0.0})
+    for r in rows:
+        c = cat[r.product_category]
+        c["count"] += 1
+        c["score_sum"] += r.risk_score
+        c["value"] += r.order_value or 0
+        if r.risk_score >= HIGH_RISK_SCORE:
+            c["high_risk"] += 1
+    category_breakdown = sorted(
+        [{"category": k, "count": v["count"], "avg_risk_score": round(v["score_sum"] / v["count"], 1),
+          "high_risk_count": v["high_risk"], "total_value": round(v["value"], 2)} for k, v in cat.items()],
+        key=lambda x: x["avg_risk_score"], reverse=True,
+    )
+
+    pay = defaultdict(lambda: {"count": 0, "score_sum": 0.0})
+    for r in rows:
+        pay[r.payment_mode]["count"] += 1
+        pay[r.payment_mode]["score_sum"] += r.risk_score
+    payment_breakdown = [{"payment_mode": k, "count": v["count"], "avg_risk_score": round(v["score_sum"] / v["count"], 1)}
+                         for k, v in sorted(pay.items())]
+
+    case_status = Counter(s for (s,) in db.query(ReviewCase.status).all())
+
+    top = (
+        db.query(ReviewCase, ReturnRequest, RiskAssessment)
+        .join(ReturnRequest, ReviewCase.return_id == ReturnRequest.return_id)
+        .join(RiskAssessment, RiskAssessment.return_id == ReturnRequest.return_id)
+        .filter(ReviewCase.status != "RESOLVED")
+        .order_by(RiskAssessment.risk_score.desc())
+        .limit(5)
+        .all()
+    )
+    top_open_cases = [{
+        "case_id": c.case_id, "customer_id": rr.customer_id, "risk_score": a.risk_score, "decision": a.decision,
+        "status": c.status, "order_value": rr.order_value, "product_category": rr.product_category,
+        "assigned_reviewer": c.assigned_reviewer,
+    } for c, rr, a in top]
+
+    return {
+        "window_days": days,
+        "total_scored": len(rows),
+        "decision_distribution": [{"decision": k, "count": v} for k, v in decision_distribution.items()],
+        "risk_histogram": risk_histogram,
+        "volume_by_day": volume_by_day,
+        "category_breakdown": category_breakdown,
+        "payment_breakdown": payment_breakdown,
+        "case_status_counts": [{"status": k, "count": v} for k, v in case_status.items()],
+        "top_open_cases": top_open_cases,
+    }

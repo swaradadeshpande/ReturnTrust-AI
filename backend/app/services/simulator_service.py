@@ -36,13 +36,17 @@ def simulate_policy(threshold, customer_ltv_loss, manual_review_cost, avg_return
     tn = int(((y_pred == 0) & (y_true == 0)).sum())
 
     fraud_loss_prevented = tp * avg_return_item_value
-    review_cost = (tp + fp) * manual_review_cost  # every flagged case gets *some* review cost
+    # Same convention as the official training report (ml_pipeline/metrics_utils.py):
+    # the review cost is charged on false alarms only (as part of their friction cost), so that
+    # simulating the official threshold with the official assumptions reproduces the official numbers.
+    review_cost = fp * manual_review_cost
     false_positive_cost = fp * customer_ltv_loss
     false_negative_loss = fn * avg_return_item_value
     net_impact = fraud_loss_prevented - review_cost - false_positive_cost - false_negative_loss
 
     return {
         "mode": "SIMULATED -- on the same fixed held-out test set, not a new model fit",
+        "convention": "Manual-review cost is charged on false alarms only, matching the official training report.",
         "inputs": {
             "threshold": threshold,
             "customer_ltv_loss": customer_ltv_loss,

@@ -1,13 +1,14 @@
 """
 db_models.py
 ------------
-SQLAlchemy ORM entities. Kept intentionally flat -- this is a hackathon-scale
-SQLite database, not a distributed system, per the project's own
-"don't overengineer" rule.
+SQLAlchemy ORM entities. Kept intentionally flat -- a single-node database,
+not a distributed system, per the project's own "don't overengineer" rule.
+Runs on PostgreSQL (production-style, schema managed by Alembic) and on
+SQLite (quick local runs and tests).
 
 Entities: customers, return_requests, risk_assessments, risk_drivers,
 review_cases, review_decisions, feedback, audit_logs, model_versions,
-policy_configs.
+policy_configs, users.
 """
 
 import datetime as dt
@@ -47,7 +48,7 @@ class ReturnRequest(Base):
 
     return_id = Column(String, primary_key=True)
     order_id = Column(String)
-    customer_id = Column(String, ForeignKey("customers.customer_id"))
+    customer_id = Column(String, ForeignKey("customers.customer_id"), index=True)
     product_category = Column(String)
     order_value = Column(Float)
     payment_mode = Column(String)
@@ -72,7 +73,7 @@ class RiskAssessment(Base):
     __tablename__ = "risk_assessments"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    return_id = Column(String, ForeignKey("return_requests.return_id"))
+    return_id = Column(String, ForeignKey("return_requests.return_id"), index=True)
     risk_score = Column(Float)          # 0-100
     decision = Column(String)           # APPROVE_RETURN / REQUIRE_INSPECTION_PROOF / ...
     requires_human_confirmation = Column(Boolean)
@@ -95,7 +96,7 @@ class RiskDriver(Base):
     __tablename__ = "risk_drivers"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    assessment_id = Column(Integer, ForeignKey("risk_assessments.id"))
+    assessment_id = Column(Integer, ForeignKey("risk_assessments.id"), index=True)
     feature = Column(String)
     value = Column(String)
     shap_contribution = Column(Float)
@@ -108,8 +109,8 @@ class ReviewCase(Base):
     __tablename__ = "review_cases"
 
     case_id = Column(String, primary_key=True)
-    return_id = Column(String, ForeignKey("return_requests.return_id"))
-    status = Column(String, default="NEW")  # NEW / HIGH_RISK / HUMAN_REVIEW / RESOLVED
+    return_id = Column(String, ForeignKey("return_requests.return_id"), index=True)
+    status = Column(String, default="NEW", index=True)  # NEW / HIGH_RISK / HUMAN_REVIEW / RESOLVED
     assigned_reviewer = Column(String, nullable=True)
     created_at = Column(DateTime, default=now)
     updated_at = Column(DateTime, default=now, onupdate=now)
@@ -123,7 +124,7 @@ class ReviewDecision(Base):
     __tablename__ = "review_decisions"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    case_id = Column(String, ForeignKey("review_cases.case_id"))
+    case_id = Column(String, ForeignKey("review_cases.case_id"), index=True)
     reviewer = Column(String, default="demo_reviewer")
     reviewer_decision = Column(String)  # APPROVE / APPROVE_WITH_INSPECTION / REQUEST_MORE_EVIDENCE / REJECT / MARK_LEGITIMATE / MARK_CONFIRMED_ABUSE
     reviewer_notes = Column(Text, nullable=True)
@@ -138,7 +139,7 @@ class Feedback(Base):
     __tablename__ = "feedback"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    case_id = Column(String, ForeignKey("review_cases.case_id"))
+    case_id = Column(String, ForeignKey("review_cases.case_id"), index=True)
     actual_outcome = Column(String)  # LEGITIMATE / CONFIRMED_ABUSE / UNCERTAIN
     recorded_at = Column(DateTime, default=now)
 
@@ -149,10 +150,10 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    timestamp = Column(DateTime, default=now)
-    actor = Column(String)          # "system" | "reviewer" | "api"
-    event_type = Column(String)     # CASE_CREATED / MODEL_SCORED / REVIEWER_DECISION / POLICY_CHANGED / ...
-    case_id = Column(String, nullable=True)
+    timestamp = Column(DateTime, default=now, index=True)
+    actor = Column(String, index=True)          # user email, or "system"
+    event_type = Column(String, index=True)     # CASE_CREATED / MODEL_SCORED / REVIEWER_DECISION / LOGIN_SUCCESS / ...
+    case_id = Column(String, nullable=True, index=True)
     event_metadata = Column(Text, nullable=True)  # JSON-encoded string
 
 
@@ -177,3 +178,25 @@ class PolicyConfig(Base):
     manual_review_cost = Column(Float)
     updated_at = Column(DateTime, default=now)
     updated_by = Column(String, default="system")
+
+
+# ---------------------------------------------------------------------------
+# Authentication / authorization
+# ---------------------------------------------------------------------------
+ROLE_ADMIN = "ADMIN"
+ROLE_ANALYST = "RISK_ANALYST"
+ROLE_REVIEWER = "REVIEWER"
+ALL_ROLES = (ROLE_ADMIN, ROLE_ANALYST, ROLE_REVIEWER)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    full_name = Column(String(255), nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    role = Column(String(32), nullable=False, default=ROLE_REVIEWER)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=now)
+    last_login_at = Column(DateTime, nullable=True)

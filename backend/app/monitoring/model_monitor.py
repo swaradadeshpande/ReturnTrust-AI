@@ -38,15 +38,26 @@ def compute_drift_report(db):
     live_assessments = db.query(RiskAssessment).all()
     live_scores = np.array([a.risk_score for a in live_assessments])
 
+    ref_props = _bucket_distribution(train_scores)
+    live_props_for_chart = _bucket_distribution(live_scores) if len(live_scores) else None
+    distribution = [
+        {
+            "bin": f"{PSI_BINS[i]}-{PSI_BINS[i + 1]}",
+            "reference": round(float(ref_props[i]), 4),
+            "live": round(float(live_props_for_chart[i]), 4) if live_props_for_chart is not None else None,
+        }
+        for i in range(len(PSI_BINS) - 1)
+    ]
+
     if len(live_scores) < 10:
         return {
             "status": "INSUFFICIENT_LIVE_DATA",
+            "distribution": distribution,
             "n_live": len(live_scores),
             "note": f"Only {len(live_scores)} live-scored request(s) so far -- need at least 10 "
                     "for a PSI estimate that means anything. Score more return requests to populate this.",
         }
 
-    ref_props = _bucket_distribution(train_scores)
     live_props = _bucket_distribution(live_scores)
     psi = round(_psi(ref_props, live_props), 4)
 
@@ -64,6 +75,7 @@ def compute_drift_report(db):
         "status": status,
         "flag": flag,
         "psi": psi,
+        "distribution": distribution,
         "n_live": len(live_scores),
         "n_reference": len(train_scores),
         "avg_score_live": round(float(live_scores.mean()), 1),

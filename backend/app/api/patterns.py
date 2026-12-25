@@ -1,15 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.storage.db import get_db
+from app.auth.dependencies import require_permission
+from app.models.db_models import ReturnRequest, User
 from app.services import pattern_service
-from app.models.db_models import ReturnRequest
+from app.storage.db import get_db
 
 router = APIRouter(prefix="/api/patterns", tags=["patterns"])
 
 
 @router.get("/{customer_id}")
-def get_patterns(customer_id: str, db: Session = Depends(get_db)):
+def get_patterns(customer_id: str, _: User = Depends(require_permission("intel:read")), db: Session = Depends(get_db)):
     latest = (
         db.query(ReturnRequest)
         .filter_by(customer_id=customer_id)

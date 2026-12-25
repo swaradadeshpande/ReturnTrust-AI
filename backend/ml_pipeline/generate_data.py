@@ -2,9 +2,9 @@
 generate_data.py
 -----------------
 Generates a synthetic dataset of e-commerce RETURN REQUESTS for the
-Return-Abuse & First-Party Fraud Risk Scorer .
+Return-Abuse & First-Party Fraud Risk Scorer (Razorpay AI Buildathon, Track 2 / Option B).
 
-Why synthetic:  We simulate
+Why synthetic: Razorpay test-mode data has no fraud/abuse labels. We simulate
 customers, their order history, and injected abuse behavior patterns so we
 have honest ground truth to train and evaluate against.
 

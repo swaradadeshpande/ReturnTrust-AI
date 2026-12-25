@@ -10,8 +10,10 @@ import uuid
 
 from app.models.db_models import (
     ReviewCase, ReturnRequest, RiskAssessment, RiskDriver, Customer,
-    ReviewDecision, Feedback,
+    ReviewDecision, Feedback, User,
 )
+from app.risk.policy import adaptive_intervention
+from app.auth.permissions import has_permission
 from app.services.audit_service import log_event
 from app.services import trust_service, network_service, pattern_service
 
@@ -49,6 +51,7 @@ def list_cases(db, status=None, limit=50):
             "timestamp": case.created_at.isoformat(),
             "product_category": rr.product_category,
             "order_value": rr.order_value,
+            "assigned_reviewer": case.assigned_reviewer,
         })
     return out
 
@@ -76,6 +79,15 @@ def get_case_detail(db, case_id):
         "product_category": rr.product_category,
     }
 
+    intervention = None
+    if assessment is not None:
+        intervention = adaptive_intervention(
+            assessment.risk_score / 100.0,
+            assessment.threshold_used,
+            {"product_category": rr.product_category, "payment_mode": rr.payment_mode},
+            [{"feature": d.feature} for d in drivers],
+        )
+
     return {
         "case_summary": {
             "case_id": case.case_id,
@@ -86,6 +98,7 @@ def get_case_detail(db, case_id):
             "return_reason": rr.return_reason,
             "order_value": rr.order_value,
             "status": case.status,
+            "assigned_reviewer": case.assigned_reviewer,
             "created_at": case.created_at.isoformat(),
         },
         "risk": {
@@ -110,6 +123,7 @@ def get_case_detail(db, case_id):
             "model_version": assessment.model_version if assessment else None,
             "threshold": assessment.threshold_used if assessment else None,
         },
+        "intervention": intervention,
         "recommended_action": {
             "reason": assessment.human_readable_reason if assessment else None,
             "suggested_merchant_action": assessment.suggested_merchant_action if assessment else None,
@@ -132,7 +146,7 @@ def get_case_detail(db, case_id):
     }
 
 
-def submit_review_decision(db, case_id, reviewer_decision, reviewer_notes=None, reviewer="demo_reviewer"):
+def submit_review_decision(db, case_id, reviewer_decision, reviewer_notes=None, reviewer="demo_reviewer", actor=None):
     if reviewer_decision not in VALID_REVIEWER_DECISIONS:
         raise ValueError(f"invalid reviewer_decision: {reviewer_decision}")
 
@@ -164,14 +178,16 @@ def submit_review_decision(db, case_id, reviewer_decision, reviewer_notes=None, 
     db.add(case)
     db.commit()
 
-    log_event(db, actor="reviewer", event_type="REVIEWER_DECISION", case_id=case_id, metadata={
+    log_event(db, actor=actor or "reviewer", event_type="REVIEWER_DECISION", case_id=case_id, metadata={
         "reviewer_decision": reviewer_decision, "notes": reviewer_notes,
+        "new_status": case.status,
+        "model_score_at_review": assessment.risk_score if assessment else None,
     })
 
     return {"case_id": case_id, "new_status": case.status, "reviewer_decision": reviewer_decision}
 
 
-def submit_feedback(db, case_id, actual_outcome):
+def submit_feedback(db, case_id, actual_outcome, actor=None):
     if actual_outcome not in VALID_OUTCOMES:
         raise ValueError(f"invalid actual_outcome: {actual_outcome}")
 
@@ -186,8 +202,46 @@ def submit_feedback(db, case_id, actual_outcome):
         db.add(Feedback(case_id=case_id, actual_outcome=actual_outcome))
     db.commit()
 
-    log_event(db, actor="reviewer", event_type="FEEDBACK_RECORDED", case_id=case_id, metadata={
+    log_event(db, actor=actor or "reviewer", event_type="FEEDBACK_RECORDED", case_id=case_id, metadata={
         "actual_outcome": actual_outcome,
     })
 
     return {"case_id": case_id, "actual_outcome": actual_outcome}
+
+
+class CaseAlreadyResolved(ValueError):
+    pass
+
+
+class InvalidAssignee(ValueError):
+    pass
+
+
+def assign_case(db, case_id, acting_user, assignee_email=None):
+    """Claim a case (default) or, for admins, assign it to another active user
+    who is allowed to review. Resolved cases cannot be re-assigned."""
+    case = db.query(ReviewCase).filter_by(case_id=case_id).first()
+    if not case:
+        raise LookupError(f"case not found: {case_id}")
+    if case.status == "RESOLVED":
+        raise CaseAlreadyResolved("This case is already resolved.")
+
+    target = acting_user
+    if assignee_email and assignee_email.strip().lower() != acting_user.email:
+        if not has_permission(acting_user.role, "users:manage"):
+            raise InvalidAssignee("Only administrators can assign a case to someone else.")
+        target = db.query(User).filter(User.email == assignee_email.strip().lower()).first()
+        if target is None or not target.is_active:
+            raise InvalidAssignee("Assignee must be an existing, active user.")
+        if not has_permission(target.role, "review:decide"):
+            raise InvalidAssignee("Assignee's role cannot review cases.")
+
+    previous = case.assigned_reviewer
+    case.assigned_reviewer = target.email
+    db.add(case)
+    db.commit()
+
+    log_event(db, actor=acting_user.email, event_type="CASE_ASSIGNED", case_id=case_id, metadata={
+        "assigned_to": target.email, "previous": previous,
+    })
+    return {"case_id": case_id, "assigned_reviewer": target.email, "status": case.status}

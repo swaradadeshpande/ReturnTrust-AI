@@ -82,6 +82,13 @@ def get_network_overview(db):
             "cluster_size": len(member_ids),
             "customer_ids": member_ids,
             "shared_devices": list(devices_involved),
+            # customer<->device edges, so a UI can draw the actual graph
+            "links": [
+                {"customer_id": cid, "device_id": device_id}
+                for device_id in devices_involved
+                for cid in device_map[device_id]
+                if cid in member_ids
+            ],
             "categories_involved": list({r.product_category for r in returns}),
             "total_return_value": round(sum(r.order_value for r in returns), 2),
             "flag": "Potentially coordinated return behavior detected.",

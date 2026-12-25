@@ -16,7 +16,9 @@ States are proportional and return-specific by design -- never
 
 import datetime as dt
 
-from app.models.db_models import ReturnRequest, RiskAssessment, ReviewDecision, ReviewCase, Feedback
+from sqlalchemy import func
+
+from app.models.db_models import Customer, ReturnRequest, RiskAssessment, ReviewDecision, ReviewCase, Feedback
 
 SUSPICIOUS_REASONS = {"Wrong Item Received", "Didn't Fit", "Not as Described"}
 
@@ -122,3 +124,46 @@ def get_timeline(db, customer_id):
             "case_status": case.status if case else None,
         })
     return timeline
+
+
+def list_customers(db, search=None, limit=100, offset=0):
+    """One row per customer that has at least one scored return, with a quick
+    risk summary. Deliberately excludes customer_name (demo-only PII) -- see
+    docs/PRIVACY.md."""
+    q = (
+        db.query(
+            ReturnRequest.customer_id.label("customer_id"),
+            func.count(ReturnRequest.return_id).label("total_returns"),
+            func.avg(RiskAssessment.risk_score).label("avg_risk_score"),
+            func.max(RiskAssessment.risk_score).label("max_risk_score"),
+            func.sum(ReturnRequest.order_value).label("total_return_value"),
+            func.max(ReturnRequest.created_at).label("last_return_at"),
+        )
+        .join(RiskAssessment, RiskAssessment.return_id == ReturnRequest.return_id)
+        .group_by(ReturnRequest.customer_id)
+    )
+    if search:
+        q = q.filter(ReturnRequest.customer_id.ilike(f"%{search}%"))
+
+    total = q.count()
+    rows = q.order_by(func.max(RiskAssessment.risk_score).desc(), ReturnRequest.customer_id.asc()).offset(offset).limit(limit).all()
+
+    customers = {
+        c.customer_id: c
+        for c in db.query(Customer).filter(Customer.customer_id.in_([r.customer_id for r in rows])).all()
+    } if rows else {}
+
+    items = []
+    for r in rows:
+        c = customers.get(r.customer_id)
+        items.append({
+            "customer_id": r.customer_id,
+            "city": c.city if c else None,
+            "account_age_days": c.account_age_days if c else None,
+            "total_returns": int(r.total_returns),
+            "avg_risk_score": round(float(r.avg_risk_score or 0), 1),
+            "max_risk_score": round(float(r.max_risk_score or 0), 1),
+            "total_return_value": round(float(r.total_return_value or 0), 2),
+            "last_return_at": r.last_return_at.isoformat() if r.last_return_at else None,
+        })
+    return {"total": total, "items": items}

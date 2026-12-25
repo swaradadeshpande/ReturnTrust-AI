@@ -17,7 +17,7 @@ import json
 
 import numpy as np
 
-from app.config import ANTHROPIC_API_KEY
+from app.config import ANTHROPIC_API_KEY, ANTHROPIC_MODEL
 from app.ml.feature_prep import PRETTY_NAMES, categorize_column, normalize_value
 
 FALLBACK_ACTION_TEXT = {
@@ -106,7 +106,7 @@ def llm_explain(score, decision, drivers, raw_record):
         }
 
         resp = client.messages.create(
-            model="claude-sonnet-4-6",
+            model=ANTHROPIC_MODEL,
             max_tokens=300,
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": json.dumps(user_payload)}],

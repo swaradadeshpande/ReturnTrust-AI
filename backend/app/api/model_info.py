@@ -1,15 +1,16 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.storage.db import get_db
+from app.auth.dependencies import require_permission
 from app.ml.model_loader import get_model
-from app.models.db_models import ModelVersionRecord
+from app.models.db_models import ModelVersionRecord, User
+from app.storage.db import get_db
 
 router = APIRouter(prefix="/api/model", tags=["model"])
 
 
 @router.get("/info")
-def model_info(db: Session = Depends(get_db)):
+def model_info(_: User = Depends(require_permission("model:read")), db: Session = Depends(get_db)):
     m = get_model()
     versions = db.query(ModelVersionRecord).all()
     return {
