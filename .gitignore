@@ -1,16 +1,21 @@
+# Python
 __pycache__/
 *.pyc
-*.pyo
-.DS_Store
-.env
-venv/
 .venv/
-*.egg-info/
-*.log
-.streamlit/
-.ipynb_checkpoints/
+venv/
 .pytest_cache/
-
-# SQLite database is generated at first run (init_db()) -- not committed,
-# so every reviewer starts from a clean database.
-backend/storage/*.db
+# Secrets & local config -- never commit these
+.env
+backend/.env
+frontend/.env
+frontend/.env.local
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+# Local databases / editor
+*.sqlite
+*.db-journal
+.vscode/
+.idea/
+.DS_Store

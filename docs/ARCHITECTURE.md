@@ -1,5 +1,22 @@
 # Architecture
 
+## System overview (full-stack)
+
+```
+ React + TS + Vite + Tailwind  (frontend/)
+   pages → hooks (useAsync) → api/*.ts services → axios (Bearer JWT, 401 → sign-out)
+        │  HTTPS/JSON, CORS-restricted
+        ▼
+ FastAPI (backend/app)
+   api/  ── require_permission("…") on every route ──►  auth/ (JWT, bcrypt, RBAC matrix, login throttle)
+   services/ (cases, trust, network, patterns, analytics, users, audit)  ─►  ml/ + risk/  (XGBoost, SHAP, policy)
+   storage/ (SQLAlchemy 2)  ─►  PostgreSQL 16   (schema owned by Alembic migrations)
+ legacy-streamlit/  — the original dashboard, still works (now with a login screen)
+```
+
+Frontend rules: no business logic or model inference in the browser; all API calls live in `src/api/`; what a user may see comes from `/api/auth/me` permissions (the server still re-checks everything). Backend rules: routes are thin, logic lives in `services/`, decisions come from the deterministic policy engine.
+
+
 ## End-to-end pipeline
 
 ```
@@ -48,7 +65,7 @@ Human Review (app/services/case_service.py) -- required for high-impact actions
 - **`app/storage/`** isolates SQLAlchemy session management so tests can
   swap in an in-memory or temp-file database without touching business logic.
 
-## Database schema (SQLite, 10 tables)
+## Database schema (PostgreSQL via Alembic; 11 tables + `alembic_version`)
 
 ```
 customers ----------< return_requests ----------< risk_assessments ----------< risk_drivers
@@ -59,6 +76,7 @@ customers ----------< return_requests ----------< risk_assessments ----------< r
                               v
                           feedback
 
+users             (accounts: bcrypt hash, role, is_active; referenced by email in audit/decisions)
 audit_logs        (append-only, references case_id loosely, not FK-enforced)
 model_versions    (one row per registered model version)
 policy_configs    (current threshold + cost assumptions)
@@ -87,6 +105,6 @@ here.
   the request.
 - **No separate anomaly-detection model.** Evaluated and deliberately cut
   -- see README "Features considered and cut".
-- **No microservices.** One FastAPI process, one SQLite file. This is a
+- **No microservices.** One FastAPI process, one PostgreSQL database. This is a
   hackathon-scale system; splitting it into services would add operational
   complexity with no corresponding benefit at this scale.
